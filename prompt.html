@@ -1,0 +1,744 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Terminal de Recuperação de Dados - θραύσμα 1302</title>
+    <style>
+        :root {
+            --term-green: #00ff41;
+            --term-dim: #003b00;
+            --term-bg: #0a0a0a;
+            --aurora-purple: #bf00ff;
+            --memory-cyan: #00f7ff;
+            --scanline-opacity: 0.1;
+        }
+
+        @font-face {
+            font-family: 'Terminal';
+            src: url('https://fonts.cdnfonts.com/css/modern-dos') format('woff2');
+        }
+
+        body, html {
+            margin: 0;
+            padding: 0;
+            background-color: var(--term-bg);
+            color: var(--term-green);
+            font-family: 'Courier New', Courier, monospace;
+            height: 100vh;
+            overflow: hidden;
+            text-transform: uppercase;
+        }
+
+        body::before {
+            content: " ";
+            display: block;
+            position: absolute;
+            top: 0; left: 0; bottom: 0; right: 0;
+            background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.25) 50%), 
+                        linear-gradient(90deg, rgba(255, 0, 0, 0.06), rgba(0, 255, 0, 0.02), rgba(0, 0, 255, 0.06));
+            z-index: 100;
+            background-size: 100% 4px, 3px 100%;
+            pointer-events: none;
+        }
+
+        @keyframes flicker {
+            0% { opacity: 0.98; }
+            5% { opacity: 0.95; }
+            10% { opacity: 0.9; }
+            100% { opacity: 1; }
+        }
+
+        #terminal-container {
+            padding: 20px;
+            height: calc(100vh - 40px);
+            display: flex;
+            flex-direction: column;
+            animation: flicker 0.15s infinite;
+            z-index: 1;
+            position: relative;
+            justify-content: flex-start;
+        }
+
+        #output {
+            flex-grow: 1;
+            overflow-y: auto;
+            margin-bottom: 10px;
+            padding-right: 10px;
+            z-index: 2;
+            white-space: pre-wrap;
+            display: flex;
+            flex-direction: column;
+        }
+
+        #output::-webkit-scrollbar { width: 5px; }
+        #output::-webkit-scrollbar-thumb { background: var(--term-dim); }
+
+        .input-line { display: flex; align-items: center; opacity: 0.5; z-index: 2; margin-top: 5px; }
+        .input-line.active { opacity: 1; }
+        .prompt { margin-right: 10px; font-weight: bold; }
+
+        input {
+            background: transparent;
+            border: none;
+            color: var(--term-green);
+            font-family: inherit;
+            font-size: 1.1em;
+            flex-grow: 1;
+            outline: none;
+        }
+
+        .log-entry {
+            margin-bottom: 12px;
+            border-left: 2px solid var(--term-dim);
+            padding-left: 10px;
+        }
+
+        .ascii-art {
+            color: var(--term-green);
+            font-size: 0.7em;
+            line-height: 1.2;
+            margin-bottom: 10px;
+            text-shadow: 0 0 5px var(--term-green);
+            opacity: 0.8;
+            align-self: flex-start;
+        }
+
+        .system-msg { color: #aaa; font-size: 0.8em; margin-bottom: 5px; }
+
+        .typing::after {
+            content: "█";
+            animation: blink 0.5s infinite;
+            margin-left: 2px;
+        }
+
+        @keyframes blink { 50% { opacity: 0; } }
+
+        .highlight-aurora {
+            color: var(--aurora-purple);
+            text-shadow: 0 0 8px var(--aurora-purple);
+            font-weight: bold;
+        }
+
+        #cartesian-overlay {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: var(--term-bg);
+            z-index: 50;
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            animation: flicker 0.2s infinite;
+        }
+
+        #cartesian-canvas {
+            border: 2px solid var(--term-dim);
+            background: rgba(0, 59, 0, 0.05);
+            max-width: 90vw;
+            max-height: 70vh;
+            box-shadow: 0 0 20px rgba(0, 255, 65, 0.1);
+        }
+
+        #cartesian-header {
+            margin-bottom: 20px;
+            text-align: center;
+            color: var(--term-green);
+            text-shadow: 0 0 5px var(--term-green);
+        }
+
+        .coord-target {
+            color: #ff3333;
+            text-shadow: 0 0 8px #ff0000;
+        }
+
+        #access-granted-msg {
+            position: absolute;
+            display: none;
+            font-size: 3em;
+            color: var(--term-green);
+            text-shadow: 0 0 20px var(--term-green);
+            border: 4px solid var(--term-green);
+            padding: 20px 40px;
+            background: rgba(0, 0, 0, 0.9);
+            z-index: 60;
+            animation: pulse-border 1s infinite;
+        }
+
+        @keyframes pulse-border {
+            0% { transform: scale(1); box-shadow: 0 0 10px var(--term-green); }
+            50% { transform: scale(1.05); box-shadow: 0 0 30px var(--term-green); }
+            100% { transform: scale(1); box-shadow: 0 0 10px var(--term-green); }
+        }
+
+        .btn-cancel {
+            margin-top: 20px;
+            background: transparent;
+            color: #ff3333;
+            border: 1px solid #ff3333;
+            padding: 8px 16px;
+            cursor: pointer;
+            font-family: inherit;
+            font-size: 0.8em;
+            transition: 0.3s;
+        }
+
+        .btn-cancel:hover {
+            background: #ff3333;
+            color: #000;
+        }
+
+        #boot-screen {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: var(--term-bg);
+            z-index: 200;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            flex-direction: column;
+        }
+
+        #boot-btn {
+            background: transparent;
+            color: var(--term-green);
+            border: 1px solid var(--term-green);
+            padding: 15px 30px;
+            cursor: pointer;
+            font-family: inherit;
+            font-size: 1.2em;
+            transition: all 0.3s;
+        }
+
+        #boot-btn:hover {
+            background: var(--term-green);
+            color: var(--term-bg);
+            box-shadow: 0 0 15px var(--term-green);
+        }
+
+        .success { color: var(--term-green); font-weight: bold; }
+        .warning { color: #ffcc00; font-weight: bold; }
+        
+        .audio-text { 
+            border-left: 2px solid #00ccff; 
+            padding-left: 10px; 
+            margin: 12px 0; 
+            line-height: 1.4;
+        }
+        .speaker { 
+            color: #00ccff; 
+            font-weight: bold; 
+            text-decoration: underline;
+            margin-right: 8px;
+            background: rgba(0, 204, 255, 0.1);
+            padding: 2px 4px;
+        }
+        .speech {
+            color: #e0faff;
+            font-style: italic;
+        }
+        .audio-control-btn {
+            background: var(--term-dim);
+            color: var(--term-green);
+            border: 1px solid var(--term-green);
+            padding: 10px 20px;
+            font-family: inherit;
+            cursor: pointer;
+            margin: 15px 0;
+            transition: 0.3s;
+        }
+        .audio-control-btn:hover {
+            background: var(--term-green);
+            color: black;
+        }
+        .alert-box {
+            border: 1px dashed #ff3333;
+            padding: 10px;
+            margin: 10px 0;
+            background: rgba(255, 0, 0, 0.05);
+        }
+
+        /* Estilo para o segredo do Irmão do Jorel */
+        .secret-jorel {
+            color: var(--memory-cyan) !important;
+            text-shadow: 0 0 8px var(--memory-cyan);
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+
+<div id="boot-screen">
+    <button id="boot-btn">INICIALIZAR SISTEMA θραύσμα 1302</button>
+</div>
+
+<div id="cartesian-overlay">
+    <div id="access-granted-msg">ACESSO CONCEDIDO</div>
+    
+    <div id="cartesian-header">
+        PROJETOR DE COORDENADAS R-01 P0NT0 M3M0RY3<br>
+        <small style="opacity: 0.6;">USE AS SETAS PARA NAVEGAR | ESPAÇO PARA MARCAR</small>
+        <div id="target-display" style="margin-top: 10px; font-weight: bold;">
+            AGUARDANDO SEQUÊNCIA: <span id="current-goal" class="coord-target">--</span>
+        </div>
+    </div>
+    <canvas id="cartesian-canvas"></canvas>
+    <div id="coord-hud" style="margin-top: 15px; font-family: 'Courier New', monospace; letter-spacing: 2px;">
+        CURSOR LOCAL: <span id="cursor-pos" style="color: #fff;">(0, 0)</span>
+    </div>
+    
+    <button class="btn-cancel" onclick="closeCartesian(false)">ABORTAR NAVEGAÇÃO [ESC]</button>
+</div>
+
+<div id="terminal-container">
+    <div id="output">
+        <div id="persistent-header"></div>
+        <div id="session-logs"></div>
+    </div>
+    <div class="input-line" id="input-area">
+        <span class="prompt">θραύσμα_1302:\></span>
+        <input type="text" id="id-command-input" autocomplete="off" spellcheck="false" disabled>
+    </div>
+</div>
+
+<script>
+    const input = document.getElementById('id-command-input');
+    const output = document.getElementById('output');
+    const persistentHeader = document.getElementById('persistent-header');
+    const sessionLogs = document.getElementById('session-logs');
+    const inputArea = document.getElementById('input-area');
+    const termContainer = document.getElementById('terminal-container');
+    const bootScreen = document.getElementById('boot-screen');
+    const bootBtn = document.getElementById('boot-btn');
+    const accessMsg = document.getElementById('access-granted-msg');
+    
+    const cartesianOverlay = document.getElementById('cartesian-overlay');
+    const canvas = document.getElementById('cartesian-canvas');
+    const ctx = canvas.getContext('2d');
+    const cursorDisplay = document.getElementById('cursor-pos');
+    const goalDisplay = document.getElementById('current-goal');
+
+    let isTyping = false;
+    let audioCtx = null;
+    let cartesianActive = false;
+    let isTransitioning = false;
+    let unlockedSecret = false; 
+
+    let cursorX = 0, cursorY = 0;
+    const puzzleSequence = [{x: 2, y: 3}, {x: -4, y: 1}, {x: 1, y: -2}];
+    let currentStep = 0;
+    let pathTaken = [];
+
+    const HYDRA_ASCII = `
+  _    _ __     __ _____   _____            ______ 
+ | |  | |\\ \\   / /|  __ \\ |  __ \\     /\\   |  ____|
+ | |__| | \\ \\_/ / | |  | || |__) |   /  \\  | |__   
+ |  __  |  \\   /  | |  | ||  _  /   / /\\ \\ |  __|  
+ | |  | |   | |   | |__| || | \\ \\  / ____ \\| |____ 
+ |_|  |_|   |_|   |_____/ |_|  \\_\\/_/    \\_\\______|
+                                                   
+          [ PROTOCOLO P0NT0 M3M0RY3 ATIVO ]
+    `;
+
+    const COMMANDS = {
+        'HELP': { content: 'COMANDOS DISPONÍVEIS:\n- HELP: MOSTRA ESTA AJUDA\n- CLEAR: LIMPA O TERMINAL\n- STATUS: ESTADO DA ESTAÇÃO\n- OPEN [ARQUIVO]: ABRE UM ARQUIVO DE DADOS' },
+        'STATUS': { content: 'NOME DO SISTEMA: θραύσμα 1302\nINTEGRIDADE DO NÚCLEO: 34%\nINTEGRIDADE DA ESTAÇÃO P0NT0 M3M0RY3: SIMULAÇÃO LIMITADA EM 84%\n\nAVISO: O SISTEMA ESTÁ MONITORANDO A ATIVIDADE EM TEMPO REAL.' },
+        'IRMÃO DO JOREL': { 
+            content: 'Irmão do Jorel é irmão do Jorel\nE é irmão do Nico também\nE Jorel é irmão do irmão do Jorel\nJorel, Jorel, irmão do Jorel\nJorel',
+            type: 'secret-jorel'
+        }
+    };
+
+    const SECRET_COMMANDS = {
+        'COORDENADAS': { action: 'openCartesian' },
+        'RECRUIT': { action: 'playRecruitAudio' }
+    };
+
+    const FILES = {
+        'ola': 'OI"'
+    };
+
+    function initAudio() {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+
+    function playBeep(freq = 440, duration = 0.05, type = 'sine', volume = 0.02) {
+        if (!audioCtx) return;
+        const oscillator = audioCtx.createOscillator();
+        const gainNode = audioCtx.createGain();
+        oscillator.type = type;
+        oscillator.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        gainNode.gain.setValueAtTime(0, audioCtx.currentTime);
+        gainNode.gain.linearRampToValueAtTime(0.005, audioCtx.currentTime + 0.005);
+        gainNode.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+        oscillator.connect(gainNode);
+        gainNode.connect(audioCtx.destination);
+        oscillator.start();
+        oscillator.stop(audioCtx.currentTime + duration);
+    }
+
+    function playBootSound() {
+        if (!audioCtx) return;
+        const now = audioCtx.currentTime;
+        const notes = [220, 330, 440, 660, 880];
+        notes.forEach((freq, i) => {
+            const oscillator = audioCtx.createOscillator();
+            const gainNode = audioCtx.createGain();
+            oscillator.type = 'square';
+            oscillator.frequency.setValueAtTime(freq, now + (i * 0.15));
+            gainNode.gain.setValueAtTime(0, now + (i * 0.15));
+            gainNode.gain.linearRampToValueAtTime(0.02, now + (i * 0.15) + 0.01);
+            gainNode.gain.exponentialRampToValueAtTime(0.001, now + (i * 0.15) + 0.1);
+            oscillator.connect(gainNode);
+            gainNode.connect(audioCtx.destination);
+            oscillator.start(now + (i * 0.15));
+            oscillator.stop(now + (i * 0.15) + 0.1);
+        });
+        
+        setTimeout(() => {
+            [440, 554, 659, 880].forEach(f => playBeep(f, 0.6, 'sine', 0.015));
+        }, 800);
+    }
+
+    function drawCartesian() {
+        const size = 500;
+        const step = 50;
+        canvas.width = size;
+        canvas.height = size;
+        ctx.clearRect(0, 0, size, size);
+
+        ctx.strokeStyle = '#003b00';
+        ctx.lineWidth = 1;
+        for(let i=0; i<=size; i+=step) {
+            ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, size); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(size, i); ctx.stroke();
+        }
+
+        ctx.strokeStyle = 'rgba(0, 255, 65, 0.8)';
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(size/2, 0); ctx.lineTo(size/2, size); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, size/2); ctx.lineTo(size, size/2); ctx.stroke();
+
+        if (pathTaken.length > 0) {
+            ctx.strokeStyle = 'rgba(0, 255, 65, 0.5)';
+            ctx.setLineDash([5, 5]);
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(250 + 0, 250 - 0); 
+            pathTaken.forEach(p => ctx.lineTo(250 + p.x * 50, 250 - p.y * 50));
+            ctx.stroke();
+            ctx.setLineDash([]);
+            
+            pathTaken.forEach(p => {
+                ctx.fillStyle = '#00ff41';
+                ctx.beginPath(); ctx.arc(250 + p.x * 50, 250 - p.y * 50, 5, 0, Math.PI*2); ctx.fill();
+            });
+        }
+
+        const cX = 250 + cursorX * 50;
+        const cY = 250 - cursorY * 50;
+        ctx.strokeStyle = '#ff3333';
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(cX, cY, 10, 0, Math.PI*2); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(cX - 15, cY); ctx.lineTo(cX + 15, cY); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(cX, cY - 15); ctx.lineTo(cX, cY + 15); ctx.stroke();
+        
+        ctx.fillStyle = '#ff0000';
+        ctx.shadowBlur = 15; ctx.shadowColor = 'red';
+        ctx.beginPath(); ctx.arc(cX, cY, 3, 0, Math.PI*2); ctx.fill();
+        ctx.shadowBlur = 0;
+
+        cursorDisplay.innerText = `(X:${cursorX}, Y:${cursorY})`;
+        
+        if (currentStep < puzzleSequence.length) {
+            goalDisplay.innerText = `(X: ?, Y: ?)`;
+        } else {
+            goalDisplay.innerText = "SINCRONIZAÇÃO COMPLETA";
+        }
+    }
+
+    async function openCartesian() {
+        await print("INICIALIZANDO MÓDULO DE NAVEGAÇÃO...");
+        await new Promise(r => setTimeout(r, 800));
+        await print("CARREGANDO PROJETOR DE COORDENADAS R-01 P0NT0 M3M0RY3...");
+        await new Promise(r => setTimeout(r, 600));
+        await print("SINCRONIZANDO VETORES DE MEMÓRIA...");
+        await new Promise(r => setTimeout(r, 1000));
+        await print("PROJETOR PRONTO. ACESSANDO INTERFACE...", "success");
+        await new Promise(r => setTimeout(r, 500));
+
+        cartesianActive = true;
+        isTransitioning = false;
+        termContainer.style.display = 'none';
+        cartesianOverlay.style.display = 'flex';
+        accessMsg.style.display = 'none';
+        currentStep = 0;
+        pathTaken = [];
+        cursorX = 0; cursorY = 0;
+        drawCartesian();
+    }
+
+    async function closeCartesian(success) {
+        if (isTransitioning) return;
+        isTransitioning = true;
+
+        if (success) {
+            accessMsg.style.display = 'block';
+            playBeep(600, 0.3, 'sine', 0.05);
+            setTimeout(async () => {
+                cartesianOverlay.style.display = 'none';
+                termContainer.style.display = 'flex';
+                cartesianActive = false;
+                unlockedSecret = true;
+                await print("CONEXÃO ESTABELECIDA. COORDENADAS SINCRONIZADAS.", "success");
+                await print("NOVO ARQUIVO DESCOBERTO: 'SECRET_DATA'.");
+                input.focus();
+            }, 2500);
+        } else {
+            cartesianOverlay.style.display = 'none';
+            termContainer.style.display = 'flex';
+            cartesianActive = false;
+            await print("NAVEGAÇÃO ABORTADA PELO UTILIZADOR.");
+            input.focus();
+        }
+    }
+
+    function highlightKeywords(text) {
+        let highlighted = text;
+        highlighted = highlighted.replace(/\[AURORA\]/gi, '<span class="highlight-aurora">[AURORA]</span>');
+        highlighted = highlighted.replace(/\[P0NT0 M3M0RY3\]/gi, '<span style="color:var(--term-green);font-weight:bold;">[P0NT0 M3M0RY3]</span>');
+        highlighted = highlighted.replace(/P0NT0 M3M0RY3/gi, '<span style="color:var(--term-green);font-weight:bold;">P0NT0 M3M0RY3</span>');
+        return highlighted;
+    }
+
+    async function typeWriter(text, targetElement, speed = 25) {
+        isTyping = true;
+        input.disabled = true;
+        inputArea.classList.remove('active');
+        targetElement.classList.add('typing');
+        
+        let currentText = "";
+        let i = 0;
+        
+        return new Promise(resolve => {
+            function type() {
+                if (i < text.length) {
+                    if (text[i] === '<') {
+                        let tag = "";
+                        while (text[i] !== '>' && i < text.length) {
+                            tag += text[i];
+                            i++;
+                        }
+                        tag += '>';
+                        i++;
+                        currentText += tag;
+                        targetElement.innerHTML = currentText;
+                    } else {
+                        const char = text.charAt(i);
+                        if (char === '\n') currentText += '<br>';
+                        else currentText += char;
+                        
+                        targetElement.innerHTML = currentText;
+                        if (char !== ' ' && char !== '\n') playBeep(440 + (Math.random() * 20));
+                        i++;
+                    }
+                    output.scrollTop = output.scrollHeight;
+                    setTimeout(type, speed);
+                } else {
+                    targetElement.classList.remove('typing');
+                    isTyping = false;
+                    input.disabled = false;
+                    inputArea.classList.add('active');
+                    input.focus();
+                    resolve();
+                }
+            }
+            type();
+        });
+    }
+
+    async function print(text, type = '', speed = 25, isHeader = false) {
+        const entry = document.createElement('div');
+        entry.className = 'log-entry ' + type;
+        const now = new Date();
+        const timeStr = `[${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}]`;
+        entry.innerHTML = `<div class="system-msg">${timeStr} SISTEMA:</div><div class="content"></div>`;
+        
+        if (isHeader) {
+            persistentHeader.appendChild(entry);
+        } else {
+            sessionLogs.appendChild(entry);
+        }
+        
+        const processedText = highlightKeywords(text);
+        await typeWriter(processedText, entry.querySelector('.content'), speed);
+    }
+
+    async function playAudioFragment(dialogData) {
+        for (const line of dialogData) {
+            const lineDiv = document.createElement('div');
+            lineDiv.className = 'audio-text';
+            lineDiv.innerHTML = `<span class="speaker">${line.name}:</span><span class="speech"></span>`;
+            sessionLogs.appendChild(lineDiv);
+            
+            const highlightedText = highlightKeywords(`"${line.text}"`);
+            await typeWriter(highlightedText, lineDiv.querySelector('.speech'), 35);
+            await new Promise(r => setTimeout(r, 600));
+        }
+    }
+
+    async function simulateAudioPlayback() {
+        await print("CARREGANDO BUFFER DE ÁUDIO RECRUIT-1304...");
+        await new Promise(r => setTimeout(r, 1000));
+        await print("REPRODUZINDO TRANSCRIÇÃO [MATTHEW BLAKE / 1303]:", "success");
+        
+        const dialog1 = [
+            { name: "MATTHEW BLAKE", text: "Senhor, tenho observado esse Nathaniel há algum tempo. Ele aparenta ser bastante útil caso o recrutemos." },
+            { name: "MATTHEW BLAKE", text: "A princípio, ele possui algumas habilidades relacionadas a tecnologia, poderíamos nos infiltrar nas organizações mais facilmente." },
+            { name: "1303", text: "Ele havia encontrado algumas informações em uma frequência da Corb Alb, não? Pegue as imagens que temos sobre ela e as mande para ele. Vejamos a reação dele." },
+            { name: "MATTHEW BLAKE", text: "Tem certeza, senhor? Perdão a dúvida, porém, talvez não seja uma boa ideia revelarmos isso a ele agora. Ele aparenta ser uma pessoa muito ligada à internet e poderia vazar informações antes da hora." },
+            { name: "1303", text: "Já passou da hora da Corb Alb ser exposta. Se necessário, invada o laboratório e consiga novas imagens." },
+            { name: "MATTHEW BLAKE", text: "Certo. Durante os últimos meses, tenho visto algumas proficiências dele. Deseja que eu inicie o processo de recrutamento?" },
+            { name: "MATTHEW BLAKE", text: "Possuo um setor por perto, escondido dentro da cidade. Trarei mais informações pelo console de lá." },
+            { name: "1303", text: "Faça isso, 1302. E muito cuidado, você sabe o quão valioso isso é." }
+        ];
+
+        await playAudioFragment(dialog1);
+        await print("FIM DO BUFFER RECRUIT-1304.");
+        
+        const alertEntry = document.createElement('div');
+        alertEntry.className = 'alert-box';
+        sessionLogs.appendChild(alertEntry);
+        
+        await typeWriter("AVISO: SEGUNDO BUFFER DE ÁUDIO DETECTADO NO NÚCLEO [RECRUIT-1304-2]. DESEJA CARREGAR?", alertEntry, 20);
+        
+        const btn = document.createElement('button');
+        btn.className = 'audio-control-btn';
+        btn.innerText = "CARREGAR RECRUIT-1304-2";
+        btn.onclick = async () => {
+            btn.disabled = true;
+            btn.style.opacity = "0.5";
+            await playSecondAudio();
+        };
+        sessionLogs.appendChild(btn);
+        output.scrollTop = output.scrollHeight;
+    }
+
+    async function playSecondAudio() {
+        await print("SINCRONIZAÇÃO COM RECRUIT-1304-2 EM CURSO...");
+        await new Promise(r => setTimeout(r, 1500));
+        await print("REPRODUZINDO SEGUNDA TRANSCRIÇÃO:", "warning");
+
+        const dialog2 = [
+            { name: "MATTHEW BLAKE", text: "Senhor, entramos em contato com ele e, em algumas horas, ele já descobriu muito sobre nós. Definitivamente, por mais que pareça um pouco paranoico e com algumas teorias malucas, ele é impressionante." },
+            { name: "1303", text: "Informações são poder, 1302. Cuidado com os jogos que realiza com ele, não sabemos se ele aceitará ou não entrar para a Hydrae." },
+            { name: "MATTHEW BLAKE", text: "Sim, senhor. Tomarei mais cuidado daqui para frente. Não se preocupe, pois ele está em minhas mãos. Caso não dê certo, eu mesmo lido com a situação." },
+            { name: "1303", text: "Nathaniel Rogers... Possui grande potencial. Continue espionando-o. Caso ocorra o aceite das condições, tenho o papel ideal para ele, algo de que temos necessitado há séculos." },
+            { name: "1303", text: "Deve ir agora, 1302. Pela Hydrae. E leve isso consigo, essa chave é para a ascensão do projeto [AURORA]. Lembre-se de começar a planejar a simulação [P0NT0 M3M0RY3]." }
+        ];
+
+        await playAudioFragment(dialog2);
+        await print("TRANSCRIÇÃO COMPLETA. TODOS OS BUFFERS REPRODUZIDOS.");
+        await print("SINAL FINALIZADO.");
+    }
+
+    window.addEventListener('keydown', async (e) => {
+        if (!cartesianActive || isTransitioning) return;
+        if (e.key === 'ArrowUp' && cursorY < 5) cursorY++;
+        if (e.key === 'ArrowDown' && cursorY > -5) cursorY--;
+        if (e.key === 'ArrowLeft' && cursorX > -5) cursorX--;
+        if (e.key === 'ArrowRight' && cursorX < 5) cursorX++;
+        if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+            playBeep(200, 0.05, 'square', 0.01);
+            drawCartesian();
+        }
+        if (e.key === ' ' || e.key === 'Enter') {
+            const goal = puzzleSequence[currentStep];
+            if (cursorX === goal.x && cursorY === goal.y) {
+                playBeep(880, 0.15, 'sine', 0.03);
+                pathTaken.push({x: cursorX, y: cursorY});
+                currentStep++;
+                drawCartesian();
+                if (currentStep >= puzzleSequence.length) closeCartesian(true);
+            } else {
+                playBeep(110, 0.4, 'sawtooth', 0.03);
+                currentStep = 0;
+                pathTaken = [];
+                drawCartesian();
+            }
+        }
+        if (e.key === 'Escape') closeCartesian(false);
+    });
+
+    input.addEventListener('keydown', async (e) => {
+        if (e.key === 'Enter' && !isTyping) {
+            const cmdLine = input.value.trim().toUpperCase();
+            input.value = '';
+            if (cmdLine === '') return;
+            const cmdEcho = document.createElement('div');
+            cmdEcho.style.marginBottom = "10px";
+            cmdEcho.innerHTML = `<span class="prompt">θραύσμα_1302:\> ${cmdLine}</span>`;
+            sessionLogs.appendChild(cmdEcho);
+            processCommand(cmdLine);
+        } else if (e.key.length === 1 && !isTyping) playBeep(440 + (Math.random() * 20));
+    });
+
+    async function processCommand(cmdLine) {
+        const parts = cmdLine.split(' ');
+        const cmdFull = parts.join(' ').toUpperCase();
+        const firstWord = parts[0].toUpperCase();
+        const arg = parts[1] ? parts[1].toUpperCase() : null;
+
+        if (firstWord === 'CLEAR') { 
+            sessionLogs.innerHTML = ''; 
+            await print("MEMÓRIA DE SESSÃO LIMPA.", "system-msg", 15);
+            return; 
+        }
+        if (firstWord === 'OPEN') {
+            if (FILES[arg]) {
+                if (arg === 'SECRET_DATA' && !unlockedSecret) { await print("ERRO: ACESSO NEGADO. COORDENADAS NÃO SINCRONIZADAS."); return; }
+                await print(`ACESSANDO ${arg}...`); await print(FILES[arg]);
+            } else { await print(`ERRO: ARQUIVO "${arg}" NÃO ENCONTRADO.`); }
+            return;
+        }
+        
+        // Verificação para o segredo "IRMÃO DO JOREL"
+        if (COMMANDS[cmdFull]) { 
+            await print(COMMANDS[cmdFull].content, COMMANDS[cmdFull].type || ''); 
+            return; 
+        }
+
+        // Verificação padrão por primeira palavra
+        if (COMMANDS[firstWord]) { 
+            await print(COMMANDS[firstWord].content, COMMANDS[firstWord].type || ''); 
+            return; 
+        }
+
+        if (SECRET_COMMANDS[cmdFull]) {
+            const secret = SECRET_COMMANDS[cmdFull];
+            if (secret.action === 'openCartesian') await openCartesian();
+            else if (secret.action === 'playRecruitAudio') await simulateAudioPlayback();
+            return;
+        }
+        await print(`ERRO: COMANDO "${cmdFull}" NÃO RECONHECIDO.`, 'error');
+    }
+
+    async function startTerminal() {
+        bootScreen.style.display = 'none';
+        initAudio();
+        playBootSound();
+        
+        const asciiDiv = document.createElement('div');
+        asciiDiv.className = 'ascii-art';
+        persistentHeader.appendChild(asciiDiv);
+        await typeWriter(HYDRA_ASCII, asciiDiv, 2);
+        
+        const initMessage = "SISTEMA θραύσμα 1302 v4.3.7 - INICIALIZANDO...\nCONEXÃO ESTABELECIDA.\nUSUÁRIO DETECTADO NO NÚCLEO DO P0NT0 M3M0RY3.\n\nBEM-VINDO AO TERMINAL.\nDIGITE 'HELP' PARA AJUDA.";
+        await print(initMessage, '', 25, true);
+    }
+
+    bootBtn.addEventListener('click', startTerminal);
+</script>
+
+</body>
+</html>
